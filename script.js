@@ -3,34 +3,44 @@
  const scenes=[...document.querySelectorAll('.scene')],nav=[...document.querySelectorAll('.nav-item')];
  const toggle=document.querySelector('#detail-toggle');
  const canHover=matchMedia('(hover: hover) and (pointer: fine)'),reduced=matchMedia('(prefers-reduced-motion: reduce)'),compact=matchMedia('(max-width: 1024px), (max-height: 680px), (pointer: coarse)');
- // Use one playback controller (no HTML autoplay/loop). An entrance can
- // trigger playback only after the cover was almost entirely left.
+ // One playback controller: muted inline autoplay, with a direct gesture fallback.
  const introVideo=document.querySelector('#cover-video');
- let coverVisitArmed=true,coverPlayPending=false;
+ let coverVisitArmed=true,coverPlayPending=false,coverNeedsGesture=false;
+ function coverFraction(){
+   const rect=introVideo.closest('.cover').getBoundingClientRect();
+   return Math.max(0,Math.min(rect.bottom,innerHeight)-Math.max(rect.top,0))/Math.max(1,Math.min(rect.height,innerHeight));
+ }
+ function playCover(fromGesture=false){
+   if(!introVideo||coverPlayPending||coverFraction()<.8||document.hidden)return;
+   if(!coverVisitArmed&&!coverNeedsGesture)return;
+   if(!introVideo.paused&&!introVideo.ended){coverVisitArmed=false;coverNeedsGesture=false;return;}
+   if(!fromGesture&&(reduced.matches||coverNeedsGesture))return;
+   introVideo.muted=true;
+   if(introVideo.ended)introVideo.currentTime=0;
+   coverVisitArmed=false;coverNeedsGesture=false;coverPlayPending=true;
+   try {
+     Promise.resolve(introVideo.play()).catch(()=>{coverNeedsGesture=true;}).finally(()=>{coverPlayPending=false;});
+   }catch{coverPlayPending=false;coverNeedsGesture=true;}
+ }
  if(introVideo){
    introVideo.muted=true;introVideo.defaultMuted=true;introVideo.loop=false;
-   introVideo.autoplay=false;
+   introVideo.setAttribute('playsinline','');introVideo.setAttribute('webkit-playsinline','');
+   introVideo.closest('.cover').addEventListener('click',()=>playCover(true));
+   introVideo.addEventListener('pause',()=>{
+     if(!introVideo.ended&&introVideo.currentTime>0)coverNeedsGesture=true;
+   });
    reduced.addEventListener('change',()=>{
      if(reduced.matches)introVideo.pause();
-     else {coverVisitArmed=true;requestUpdate();}
+     else {coverVisitArmed=true;coverNeedsGesture=false;requestUpdate();}
    });
+   document.addEventListener('visibilitychange',()=>{if(!document.hidden)requestUpdate();});
+   window.addEventListener('pageshow',()=>requestUpdate());
  }
  function updateCoverPlayback(){
    if(!introVideo)return;
-   const rect=introVideo.closest('.cover').getBoundingClientRect();
-   const visible=Math.max(0,Math.min(rect.bottom,innerHeight)-Math.max(rect.top,0));
-   const fraction=visible/Math.max(1,Math.min(rect.height,innerHeight));
-   if(fraction<=.18)coverVisitArmed=true;
-   if(fraction<.8||!coverVisitArmed||reduced.matches)return;
-   coverVisitArmed=false;
-   // A return during a current run is consumed, never queued for replay.
-   // If a browser suspended a hidden video, resume at its existing time.
-   if(coverPlayPending||(!introVideo.paused&&!introVideo.ended))return;
-   if(introVideo.ended)introVideo.currentTime=0;
-   coverPlayPending=true;
-   try {
-     Promise.resolve(introVideo.play()).catch(()=>{}).finally(()=>{coverPlayPending=false;});
-   }catch{coverPlayPending=false;}
+   const fraction=coverFraction();
+   if(fraction<=.18){coverVisitArmed=true;coverNeedsGesture=false;}
+   if(fraction>=.8)playCover();
  }
  let layoutCompact=compact.matches,withinStory=false,lastFrameHeight=0;
  const colors=[[49,49,49],[49,49,49],[59,66,69],[49,49,49],[49,49,49],[79,91,89],[56,69,75],[62,64,64]];
